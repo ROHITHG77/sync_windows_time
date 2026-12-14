@@ -1,7 +1,7 @@
 <#
-    Windows Time Synchronization Tool (PowerShell edition)
+    Windows Time Synchronization Tool
     Queries a list of NTP servers and sets the local system clock.
-    No Python required - uses .NET sockets and the built-in Set-Date cmdlet.
+    No dependencies - uses .NET sockets and the built-in Set-Date cmdlet.
 #>
 
 # ---- Self-elevate if not already running as Administrator ----
@@ -24,8 +24,12 @@ function Get-NtpTime {
 
     $socket = $null
     try {
-        $ipAddresses = [System.Net.Dns]::GetHostAddresses($Server)
-        $endpoint = New-Object System.Net.IPEndPoint($ipAddresses[0], 123)
+        # Socket below is IPv4-only, so pick the first IPv4 address (DNS may list IPv6 first)
+        $ipAddress = [System.Net.Dns]::GetHostAddresses($Server) |
+            Where-Object { $_.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork } |
+            Select-Object -First 1
+        if (-not $ipAddress) { throw "No IPv4 address found for $Server" }
+        $endpoint = New-Object System.Net.IPEndPoint($ipAddress, 123)
 
         $socket = New-Object System.Net.Sockets.Socket(
             [System.Net.Sockets.AddressFamily]::InterNetwork,
@@ -47,8 +51,9 @@ function Get-NtpTime {
 
         $millis = [math]::Round(($fraction / [math]::Pow(2, 32)) * 1000)
 
-        # NTP epoch starts 1900-01-01 (UTC); .NET DateTime handles the leap years for us
-        $ntpEpoch = Get-Date -Date "1900-01-01T00:00:00Z"
+        # NTP epoch starts 1900-01-01 (UTC); .NET DateTime handles the leap years for us.
+        # Keep it as a UTC DateTime so ToLocalTime() later applies the correct (DST-aware) offset.
+        $ntpEpoch = New-Object DateTime 1900, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
         return $ntpEpoch.AddSeconds($seconds).AddMilliseconds($millis)
     }
     catch {
@@ -80,6 +85,7 @@ foreach ($server in $servers) {
 
 if (-not $ntpUtc) {
     Write-Host "Failed to connect to any NTP server. Please check your internet connection and try again later."
+    Read-Host "Press Enter to exit"
     exit 1
 }
 
